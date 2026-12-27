@@ -1279,6 +1279,21 @@ class TestUtilityFunctions(unittest.TestCase):
         self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(ctx.check_hostname)
 
+    def test_create_default_context_honors_sslkeylogfile(self):
+        """create_default_context() reads $SSLKEYLOGFILE, like stdlib ssl."""
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"SSLKEYLOGFILE": "/tmp/rtls-keylog.txt"}):
+            ctx = ssl.create_default_context()
+        self.assertEqual(ctx.keylog_filename, "/tmp/rtls-keylog.txt")
+
+        env_without_keylog = {
+            key: value for key, value in os.environ.items() if key != "SSLKEYLOGFILE"
+        }
+        with patch.dict(os.environ, env_without_keylog, clear=True):
+            ctx = ssl.create_default_context()
+        self.assertIsNone(ctx.keylog_filename)
+
     def test_der_pem_roundtrip(self):
         """DER → PEM → DER roundtrip."""
         ssock = _connect_tls()

@@ -47,6 +47,12 @@ def create_default_context(
     else:
         context.load_default_certs()
 
+    # Same as ssl.create_default_context(): honor SSLKEYLOGFILE so that
+    # applications get a key log without setting keylog_filename themselves.
+    sslkeylogfile = os.environ.get("SSLKEYLOGFILE")
+    if sslkeylogfile:
+        context.keylog_filename = sslkeylogfile
+
     return context
 
 
