@@ -5199,3 +5199,79 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGetCiphersReflectsSetCiphers:
+    """get_ciphers() reports the suites that are actually enabled (#6)."""
+
+    def test_single_tls12_suite_reports_tls13_plus_it(self):
+        ctx = _make_ctx()
+        ctx.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256")
+        names = [cipher["name"] for cipher in ctx.get_ciphers()]
+        assert names == [
+            "TLS_AES_128_GCM_SHA256",
+            "TLS_AES_256_GCM_SHA384",
+            "TLS_CHACHA20_POLY1305_SHA256",
+            "ECDHE-RSA-AES128-GCM-SHA256",
+        ]
+
+    def test_excluded_suite_is_not_reported(self):
+        ctx = _make_ctx()
+        ctx.set_ciphers("ECDHE+AESGCM:!ECDHE-RSA-AES128-GCM-SHA256")
+        names = [cipher["name"] for cipher in ctx.get_ciphers()]
+        assert "ECDHE-RSA-AES128-GCM-SHA256" not in names
+        assert "ECDHE-RSA-AES256-GCM-SHA384" in names
+
+    def test_entries_keep_the_documented_shape(self):
+        ctx = _make_ctx()
+        ctx.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256")
+        for cipher in ctx.get_ciphers():
+            assert set(cipher) == {
+                "name",
+                "id",
+                "protocol",
+                "description",
+                "strength_bits",
+                "alg_bits",
+            }
+            assert cipher["protocol"] in ("TLSv1.2", "TLSv1.3")
+        tls13 = [c for c in ctx.get_ciphers() if c["protocol"] == "TLSv1.3"]
+        assert len(tls13) == 3
+
+    def test_default_context_still_reports_the_default_list(self):
+        ctx = _make_ctx()
+        assert len(ctx.get_ciphers()) > 4
+        assert ctx.get_ciphers() == ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).get_ciphers()
+
+    def test_reported_suite_is_the_one_negotiated(self):
+        cert = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(cert)
+        server_ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        client_ctx = _make_ctx()
+        client_ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        client_ctx.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256")
+
+        import threading
+
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.recv(16)
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = client_ctx.wrap_socket(client_sock, server_hostname="localhost")
+        try:
+            negotiated = client.cipher()[0]
+            assert negotiated in [cipher["name"] for cipher in client_ctx.get_ciphers()]
+        finally:
+            client.close()
+        thread.join(5)
+        assert not errors

@@ -6,7 +6,7 @@ import sys
 from typing import Any, Callable
 
 from ._bio import MemoryBIO
-from ._ciphers import get_default_ciphers, parse_cipher_string
+from ._ciphers import get_default_ciphers, get_enabled_ciphers, parse_cipher_string
 from ._constants import (
     _HAS_ECH,
     CERT_NONE,
@@ -270,8 +270,10 @@ class TLSContext(_stdlib_ssl.SSLContext):
         self._builder.set_cipher_suites(iana_names)
 
     def get_ciphers(self) -> list[dict[str, object]]:  # type: ignore[override]
-        """Return the list of enabled ciphers."""
-        return get_default_ciphers()
+        """Return the list of enabled ciphers, in preference order."""
+        if self._ciphers_string is None:
+            return get_default_ciphers()
+        return get_enabled_ciphers(self._ciphers_string)
 
     def set_alpn_protocols(self, protocols: list[str]) -> None:  # type: ignore[override]
         """Set ALPN protocols for negotiation."""
