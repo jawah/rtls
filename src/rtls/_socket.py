@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from ._bio import MemoryBIO
 from ._certificate import TLSCertificate
-from ._constants import _HAS_ECH, SSL_ERROR_WANT_READ
+from ._constants import _HAS_ECH, SSL_ERROR_WANT_READ, SSL_ERROR_WANT_WRITE
 from ._exceptions import (
     SSLEOFError,
     SSLError,
@@ -59,6 +59,9 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
         self._suppress_ragged_eofs = suppress_ragged_eofs
         self._connected = False
         self._closed = False
+        # Ciphertext that could not be handed to the kernel yet because the
+        # socket is non-blocking. Flushed before anything new is written.
+        self._pending_out = b""
 
         # Take over the underlying socket's fd.
         # Save socket properties before detaching
@@ -273,21 +276,31 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
         return self.send(data)
 
     def _flush_outgoing(self) -> None:
-        """Send any pending ciphertext from the outgoing BIO to the network."""
-        data = self._outgoing.read()
-        if data:
-            # Use explicit unbound method call to bypass our TLS interception
-            # and avoid potential MRO issues with super() after fd swap.
-            total = 0
-            while total < len(data):
-                try:
-                    n = socket.socket.send(self, data[total:])
-                    if n == 0:
-                        raise SSLError("connection closed during TLS write")
-                    total += n
-                except BlockingIOError:
-                    # For non-blocking sockets, retry
-                    continue
+        """Send any pending ciphertext from the outgoing BIO to the network.
+
+        On a non-blocking socket the unsent tail is kept and
+        ``SSLWantWriteError`` is raised, exactly like stdlib, so a selector or
+        event loop can retry later instead of spinning inside this call.
+        """
+        data = self._pending_out + self._outgoing.read()
+        self._pending_out = b""
+        if not data:
+            return
+
+        # Use explicit unbound method call to bypass our TLS interception
+        # and avoid potential MRO issues with super() after fd swap.
+        total = 0
+        while total < len(data):
+            try:
+                n = socket.socket.send(self, data[total:])
+            except (BlockingIOError, InterruptedError):
+                self._pending_out = data[total:]
+                raise SSLWantWriteError(
+                    SSL_ERROR_WANT_WRITE, "The write operation did not complete"
+                )
+            if n == 0:
+                raise SSLError("connection closed during TLS write")
+            total += n
 
     def _pull_incoming(self, timeout: float | None = None) -> None:
         """Read ciphertext from the network into the incoming BIO."""
