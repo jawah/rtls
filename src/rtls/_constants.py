@@ -272,15 +272,47 @@ DefaultVerifyPaths = collections.namedtuple(
 )
 
 
+# Where a CA bundle is normally installed, in the order OpenSSL's own default
+# configuration uses them. The first existing entry is reported as the
+# compiled-in path, independent of the environment.
+_OPENSSL_CAFILE_CANDIDATES = (
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Arch, Gentoo
+    "/etc/pki/tls/certs/ca-bundle.crt",  # Fedora, RHEL, CentOS
+    "/etc/ssl/cert.pem",  # Alpine, macOS, FreeBSD
+    "/etc/ssl/ca-bundle.pem",  # openSUSE
+    "/etc/pki/tls/cacert.pem",  # OpenELEC
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # RHEL 7
+    "/usr/local/etc/openssl/cert.pem",  # macOS, Homebrew OpenSSL
+)
+
+_OPENSSL_CAPATH_CANDIDATES = (
+    "/etc/ssl/certs",  # Debian, Ubuntu, Arch, Gentoo, openSUSE
+    "/etc/pki/tls/certs",  # Fedora, RHEL, CentOS
+    "/etc/ssl",  # Alpine, FreeBSD
+    "/usr/local/etc/openssl/certs",  # macOS, Homebrew OpenSSL
+)
+
+
+def _first_existing(paths: tuple[str, ...], check) -> str:
+    for path in paths:
+        if check(path):
+            return path
+    return ""
+
+
 def _get_default_verify_paths() -> DefaultVerifyPaths:
-    """Return default verify paths (from environment or platform defaults)."""
-    cafile = os.environ.get("SSL_CERT_FILE")
-    capath = os.environ.get("SSL_CERT_DIR")
+    """Return where verification material is looked up by default.
+
+    Mirrors ``ssl.get_default_verify_paths()``: ``cafile``/``capath`` are the
+    environment overrides (``None`` when unset), the ``*_env`` fields are the
+    variable names, and ``openssl_cafile``/``openssl_capath`` are the
+    platform paths, never the environment values.
+    """
     return DefaultVerifyPaths(
-        cafile=cafile,
-        capath=capath,
+        cafile=os.environ.get("SSL_CERT_FILE"),
+        capath=os.environ.get("SSL_CERT_DIR"),
         openssl_cafile_env="SSL_CERT_FILE",
-        openssl_cafile=cafile or "",
+        openssl_cafile=_first_existing(_OPENSSL_CAFILE_CANDIDATES, os.path.isfile),
         openssl_capath_env="SSL_CERT_DIR",
-        openssl_capath=capath or "",
+        openssl_capath=_first_existing(_OPENSSL_CAPATH_CANDIDATES, os.path.isdir),
     )
