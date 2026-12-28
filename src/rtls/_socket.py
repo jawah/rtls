@@ -175,6 +175,10 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
 
     def send(self, data: bytes, flags: int = 0) -> int:  # type: ignore[override]
         """Encrypt and send data."""
+        if flags != 0:
+            raise ValueError(
+                f"non-zero flags not allowed in calls to send() on {type(self)}"
+            )
         if not data:
             return 0
         if self._sslobj_internal is None:
@@ -186,6 +190,10 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
 
     def sendall(self, data: bytes, flags: int = 0) -> None:  # type: ignore[override]
         """Send all data, blocking until complete."""
+        if flags != 0:
+            raise ValueError(
+                f"non-zero flags not allowed in calls to sendall() on {type(self)}"
+            )
         view = memoryview(data)
         total = len(view)
         sent = 0
@@ -195,6 +203,10 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
 
     def recv(self, buflen: int = _DEFAULT_BUFFER_SIZE, flags: int = 0) -> bytes:
         """Receive decrypted data."""
+        if flags != 0:
+            raise ValueError(
+                f"non-zero flags not allowed in calls to recv() on {type(self)}"
+            )
         if buflen == 0:
             return b""
         obj = self._sslobj_internal
@@ -250,6 +262,10 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
 
     def recv_into(self, buffer: bytearray, nbytes: int = 0, flags: int = 0) -> int:  # type: ignore[override]
         """Receive decrypted data into a buffer."""
+        if flags != 0:
+            raise ValueError(
+                f"non-zero flags not allowed in calls to recv_into() on {type(self)}"
+            )
         if nbytes == 0:
             nbytes = len(buffer)
         data = self.recv(nbytes, flags)

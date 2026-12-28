@@ -105,6 +105,19 @@ class TLSContext(_stdlib_ssl.SSLContext):
         if not server_side and self._check_hostname and not server_hostname:
             raise ValueError("check_hostname requires server_hostname")
 
+        if server_side and server_hostname:
+            raise ValueError("server_hostname can only be specified in client mode")
+
+        # TLS needs a byte stream: stdlib rejects datagram sockets here, and so
+        # must we, otherwise the failure surfaces later as a confusing socket
+        # error from inside the write path.
+        if isinstance(sock, socket.socket) and not isinstance(
+            sock, (TLSSocket, TLSStreamSocket)
+        ):
+            sock_type = sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE)
+            if sock_type != socket.SOCK_STREAM:
+                raise NotImplementedError("only stream sockets are supported")
+
         socket_type = (
             TLSStreamSocket
             if sys.platform == "wasi" or not isinstance(sock, socket.socket)
@@ -194,6 +207,9 @@ class TLSContext(_stdlib_ssl.SSLContext):
         cadata: str | bytes | None = None,
     ) -> None:
         """Load CA certificates for verification."""
+        if cafile is None and capath is None and cadata is None:
+            raise TypeError("cafile, capath and cadata cannot be all omitted")
+
         loaded = 0
 
         if cafile:
