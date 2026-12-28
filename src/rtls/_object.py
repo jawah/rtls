@@ -66,6 +66,7 @@ class TLSObject:
         self._conn: Any = None  # RustlsClientConnection or RustlsServerConnection
         self._handshake_done = False
         self._shutdown = False
+        self._close_notify_sent = False
         # Set only once the peer's close_notify and all plaintext are consumed.
         self._peer_closed = False
 
@@ -288,14 +289,26 @@ class TLSObject:
 
         return n
 
+    def send_close_notify(self) -> None:
+        """Queue the close_notify alert without closing the object.
+
+        The read side stays usable afterwards, so a caller can wait for the
+        peer's close_notify before detaching the transport. That is what
+        ``SSLSocket.unwrap()`` needs; ``unwrap()`` below keeps its old
+        send-and-close meaning for callers that just want to tear down.
+        """
+        if self._conn is not None and not self._close_notify_sent:
+            self._conn.send_close_notify()
+            self._flush_outgoing()
+            self._close_notify_sent = True
+
     def unwrap(self) -> None:
         """Perform orderly TLS shutdown (send close_notify).
 
         Returns None. The close_notify alert is placed in the outgoing BIO.
         """
         if self._conn is not None and not self._shutdown:
-            self._conn.send_close_notify()
-            self._flush_outgoing()
+            self.send_close_notify()
             self._shutdown = True
 
     def getpeercert(self, binary_form: bool = False) -> dict | bytes | None:

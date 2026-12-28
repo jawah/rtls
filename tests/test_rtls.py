@@ -740,15 +740,32 @@ class TestSocketProperties(unittest.TestCase):
             self.assertIsNotNone(ssock.version())
 
     def test_unwrap(self):
-        """unwrap() returns a plain socket."""
-        ssock = _connect_tls()
-        try:
-            plain = ssock.unwrap()
-            self.assertIsInstance(plain, socket.socket)
-            self.assertNotIsInstance(plain, _stdlib_ssl.SSLSocket)
-            plain.close()
-        except Exception:
-            ssock.close()
+        """unwrap() returns a plain socket once the peer has shut down."""
+        import threading
+
+        server_ctx = _stdlib_ssl.SSLContext(_stdlib_ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(
+            os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+        )
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.unwrap().close()  # close_notify both ways, then FIN
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        ssock = _make_ctx().wrap_socket(client_sock, server_hostname="localhost")
+        plain = ssock.unwrap()
+        self.assertIsInstance(plain, socket.socket)
+        self.assertNotIsInstance(plain, _stdlib_ssl.SSLSocket)
+        plain.close()
+        thread.join(5)
+        assert not errors
 
     def test_blocked_methods(self):
         """recvfrom, sendto etc. raise ValueError on TLS sockets."""
@@ -5199,3 +5216,175 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGetCiphersReflectsSetCiphers:
+    """get_ciphers() reports the suites that are actually enabled (#6)."""
+
+    def test_single_tls12_suite_reports_tls13_plus_it(self):
+        ctx = _make_ctx()
+        ctx.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256")
+        names = [cipher["name"] for cipher in ctx.get_ciphers()]
+        assert names == [
+            "TLS_AES_128_GCM_SHA256",
+            "TLS_AES_256_GCM_SHA384",
+            "TLS_CHACHA20_POLY1305_SHA256",
+            "ECDHE-RSA-AES128-GCM-SHA256",
+        ]
+
+    def test_excluded_suite_is_not_reported(self):
+        ctx = _make_ctx()
+        ctx.set_ciphers("ECDHE+AESGCM:!ECDHE-RSA-AES128-GCM-SHA256")
+        names = [cipher["name"] for cipher in ctx.get_ciphers()]
+        assert "ECDHE-RSA-AES128-GCM-SHA256" not in names
+        assert "ECDHE-RSA-AES256-GCM-SHA384" in names
+
+    def test_entries_keep_the_documented_shape(self):
+        ctx = _make_ctx()
+        ctx.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256")
+        for cipher in ctx.get_ciphers():
+            assert set(cipher) == {
+                "name",
+                "id",
+                "protocol",
+                "description",
+                "strength_bits",
+                "alg_bits",
+            }
+            assert cipher["protocol"] in ("TLSv1.2", "TLSv1.3")
+        tls13 = [c for c in ctx.get_ciphers() if c["protocol"] == "TLSv1.3"]
+        assert len(tls13) == 3
+
+    def test_default_context_still_reports_the_default_list(self):
+        ctx = _make_ctx()
+        assert len(ctx.get_ciphers()) > 4
+        assert ctx.get_ciphers() == ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).get_ciphers()
+
+    def test_reported_suite_is_the_one_negotiated(self):
+        cert = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(cert)
+        server_ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        client_ctx = _make_ctx()
+        client_ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        client_ctx.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256")
+
+        import threading
+
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.recv(16)
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = client_ctx.wrap_socket(client_sock, server_hostname="localhost")
+        try:
+            negotiated = client.cipher()[0]
+            assert negotiated in [cipher["name"] for cipher in client_ctx.get_ciphers()]
+        finally:
+            client.close()
+        thread.join(5)
+        assert not errors
+
+
+class TestUnwrapCompletesShutdown:
+    """unwrap() must not return before the peer's close_notify (#4)."""
+
+    CERT = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+
+    def _server_ctx(self):
+        server_ctx = _stdlib_ssl.SSLContext(_stdlib_ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(self.CERT)
+        return server_ctx
+
+    def test_returns_a_clean_socket_after_peer_close_notify(self):
+        import threading
+
+        server_ctx = self._server_ctx()
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.unwrap().close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = _make_ctx().wrap_socket(client_sock, server_hostname="localhost")
+        plain = client.unwrap()
+        try:
+            # The peer's close_notify was consumed, so the plain socket is at
+            # EOF. Before the fix this read returned TLS record bytes.
+            assert plain.recv(1) == b""
+        finally:
+            plain.close()
+        thread.join(5)
+        assert not errors
+
+    def test_waits_for_a_peer_that_does_not_close(self):
+        import threading
+
+        server_ctx = self._server_ctx()
+        client_sock, server_sock = socket.socketpair()
+        release = threading.Event()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                release.wait(5)  # never shuts the TLS layer down
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = _make_ctx().wrap_socket(client_sock, server_hostname="localhost")
+        client.settimeout(0.3)
+        try:
+            with pytest.raises((TimeoutError, socket.timeout)):
+                client.unwrap()
+        finally:
+            release.set()
+            client.close()
+        thread.join(5)
+        assert not errors
+
+    def test_non_blocking_unwrap_raises_want_read(self):
+        import threading
+
+        server_ctx = self._server_ctx()
+        client_sock, server_sock = socket.socketpair()
+        release = threading.Event()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                release.wait(5)
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = _make_ctx().wrap_socket(client_sock, server_hostname="localhost")
+        try:
+            client.setblocking(False)
+            with pytest.raises(SSLWantReadError):
+                client.unwrap()
+        finally:
+            release.set()
+            client.close()
+        thread.join(5)
+        assert not errors

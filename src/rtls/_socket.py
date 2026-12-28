@@ -289,6 +289,32 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
                     # For non-blocking sockets, retry
                     continue
 
+    def _wait_for_peer_close_notify(self, obj: TLSObject) -> None:
+        """Read from the socket until the peer's close_notify is processed."""
+        while not obj._peer_closed:
+            try:
+                chunk = socket.socket.recv(self, _SOCKET_READ_BUFFER_SIZE)
+            except (BlockingIOError, InterruptedError):
+                raise SSLWantReadError(
+                    SSL_ERROR_WANT_READ, "The read operation did not complete"
+                )
+            except (socket.timeout, TimeoutError):
+                raise  # Let timeout propagate unchanged.
+            except OSError as e:
+                if e.errno == errno.EAGAIN or e.errno == errno.EWOULDBLOCK:
+                    raise SSLWantReadError(
+                        SSL_ERROR_WANT_READ, "The read operation did not complete"
+                    )
+                raise
+
+            if not chunk:
+                raise SSLEOFError("EOF on underlying transport")
+
+            try:
+                obj.feed_decrypt(chunk, _DEFAULT_BUFFER_SIZE)
+            except SSLZeroReturnError:
+                return
+
     def _pull_incoming(self, timeout: float | None = None) -> None:
         """Read ciphertext from the network into the incoming BIO."""
         try:
@@ -358,10 +384,19 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
 
         Returns a plain ``socket.socket`` (with the same fd) that can
         be used for unencrypted communication.
+
+        Like stdlib, this does not return until the peer's close_notify has
+        been processed, so the returned socket holds no TLS records. On a
+        non-blocking socket that raises ``SSLWantReadError``; with a timeout
+        set, ``TimeoutError`` propagates.
         """
         if self._sslobj_internal is not None:
-            self._sslobj_internal.unwrap()
+            obj = self._sslobj_internal
+            obj.send_close_notify()
+            # The alert sits in the outgoing BIO until it is written out.
             self._flush_outgoing()
+            self._wait_for_peer_close_notify(obj)
+            obj.unwrap()
             self._sslobj_internal = None
 
         # Create a new plain socket from our fd (detach so we don't close it)
