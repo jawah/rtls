@@ -184,6 +184,45 @@ def _resolve_cipher_group(name: str) -> set[str]:
     return set()
 
 
+def _cipher_entry(openssl_name: str, iana_name: str) -> dict[str, object]:
+    """Build one ssl.SSLContext.get_ciphers() entry."""
+    return {
+        "name": openssl_name,
+        "id": 0,  # We don't have OpenSSL NID
+        "protocol": "TLSv1.3" if iana_name.startswith("TLS13_") else "TLSv1.2",
+        "description": iana_name,
+        "strength_bits": _get_strength_bits(openssl_name),
+        "alg_bits": _get_strength_bits(openssl_name),
+    }
+
+
+def get_enabled_ciphers(cipher_string: str) -> list[dict[str, object]]:
+    """Return the suites a cipher string enables, in preference order.
+
+    Mirrors what the config builder does: the three TLS 1.3 suites are always
+    enabled and come first, then the TLS 1.2 suites the string selected, in
+    the order it selected them.
+    """
+    selected = parse_cipher_string(cipher_string)
+    result: list[dict[str, object]] = []
+    seen: set[str] = set()
+
+    for openssl_name, iana_name in _TLS13_SUITES.items():
+        result.append(_cipher_entry(openssl_name, iana_name))
+        seen.add(iana_name)
+
+    for iana_name in selected:
+        if iana_name in seen:
+            continue
+        openssl_name = _IANA_TO_OPENSSL.get(iana_name)
+        if openssl_name is None:  # pragma: no cover - defensive
+            continue
+        result.append(_cipher_entry(openssl_name, iana_name))
+        seen.add(iana_name)
+
+    return result
+
+
 def get_default_ciphers() -> list[dict[str, object]]:
     """Return the default ciphers in ssl.SSLContext.get_ciphers() format."""
     result = []
