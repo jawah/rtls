@@ -5199,3 +5199,56 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDefaultVerifyPaths:
+    """get_default_verify_paths() must describe the platform, not the env (#11)."""
+
+    CAFILE_CANDIDATES = (
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/cert.pem",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/pki/tls/cacert.pem",
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+        "/usr/local/etc/openssl/cert.pem",
+    )
+
+    def test_env_values_do_not_leak_into_openssl_paths(self, monkeypatch):
+        monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent/ca.pem")
+        monkeypatch.setenv("SSL_CERT_DIR", "/nonexistent/certs")
+        paths = ssl.get_default_verify_paths()
+        assert paths.cafile == "/nonexistent/ca.pem"
+        assert paths.capath == "/nonexistent/certs"
+        assert paths.openssl_cafile != "/nonexistent/ca.pem"
+        assert paths.openssl_capath != "/nonexistent/certs"
+        assert paths.openssl_cafile_env == "SSL_CERT_FILE"
+        assert paths.openssl_capath_env == "SSL_CERT_DIR"
+
+    def test_unset_env_reports_none(self, monkeypatch):
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+        monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+        paths = ssl.get_default_verify_paths()
+        assert paths.cafile is None
+        assert paths.capath is None
+
+    def test_openssl_cafile_is_an_existing_bundle(self):
+        paths = ssl.get_default_verify_paths()
+        installed = [p for p in self.CAFILE_CANDIDATES if os.path.isfile(p)]
+        if installed:
+            assert paths.openssl_cafile in installed
+        else:  # e.g. Windows, which has no OpenSSL-style file store
+            assert paths.openssl_cafile == ""
+
+    def test_openssl_capath_is_an_existing_directory(self):
+        paths = ssl.get_default_verify_paths()
+        if paths.openssl_capath:
+            assert os.path.isdir(paths.openssl_capath)
+
+    def test_openssl_cafile_can_be_loaded(self, monkeypatch):
+        paths = ssl.get_default_verify_paths()
+        if not paths.openssl_cafile:
+            pytest.skip("no OpenSSL-style CA bundle on this platform")
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(cafile=paths.openssl_cafile)
+        assert ctx.cert_store_stats()["x509_ca"] > 0
