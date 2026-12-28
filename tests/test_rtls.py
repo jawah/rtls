@@ -5199,3 +5199,79 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKeylogCanBeDisabled:
+    """keylog_filename = None must stop key logging, as in stdlib (#5)."""
+
+    CERT = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+
+    def _handshake(self, server_ctx, client_ctx):
+        import threading
+
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.recv(16)
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = client_ctx.wrap_socket(client_sock, server_hostname="localhost")
+        try:
+            client.sendall(b"hello")
+        finally:
+            client.close()
+        thread.join(5)
+        assert not errors
+
+    def _ctxs(self):
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(self.CERT)
+        return server_ctx, _make_ctx()
+
+    def test_setting_none_stops_key_logging(self, tmp_path):
+        path = str(tmp_path / "keys.log")
+        server_ctx, client_ctx = self._ctxs()
+        client_ctx.keylog_filename = path
+
+        self._handshake(server_ctx, client_ctx)
+        after_first = os.path.getsize(path)
+        assert after_first > 0
+
+        client_ctx.keylog_filename = None
+        assert client_ctx.keylog_filename is None
+        self._handshake(server_ctx, client_ctx)
+        assert os.path.getsize(path) == after_first
+
+    def test_setting_empty_string_stops_key_logging(self, tmp_path):
+        path = str(tmp_path / "keys.log")
+        server_ctx, client_ctx = self._ctxs()
+        client_ctx.keylog_filename = path
+
+        self._handshake(server_ctx, client_ctx)
+        after_first = os.path.getsize(path)
+        assert after_first > 0
+
+        client_ctx.keylog_filename = ""
+        self._handshake(server_ctx, client_ctx)
+        assert os.path.getsize(path) == after_first
+
+    def test_logging_can_be_reenabled(self, tmp_path):
+        first = str(tmp_path / "first.log")
+        second = str(tmp_path / "second.log")
+        server_ctx, client_ctx = self._ctxs()
+        client_ctx.keylog_filename = first
+        self._handshake(server_ctx, client_ctx)
+
+        client_ctx.keylog_filename = None
+        self._handshake(server_ctx, client_ctx)
+
+        client_ctx.keylog_filename = second
+        self._handshake(server_ctx, client_ctx)
+        assert os.path.getsize(second) > 0

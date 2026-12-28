@@ -351,6 +351,11 @@ impl RustlsConfigBuilder {
         self.keylog_filename = Some(path);
     }
 
+    /// Stop logging TLS secrets, matching `keylog_filename = None` in stdlib.
+    fn clear_keylog_filename(&mut self) {
+        self.keylog_filename = None;
+    }
+
     /// Set ECH (Encrypted Client Hello) config list bytes.
     /// The raw bytes come from DNS HTTPS records (the ECHConfigList structure).
     fn set_ech_configs(&mut self, data: &[u8]) {

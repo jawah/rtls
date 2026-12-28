@@ -373,6 +373,10 @@ class TLSContext(_stdlib_ssl.SSLContext):
         self._keylog_filename = value
         if value:
             self._builder.set_keylog_filename(value)
+        else:
+            # None (or "") stops key logging, as it does in stdlib. Leaving the
+            # builder pointing at the old path kept writing TLS secrets to disk.
+            self._builder.clear_keylog_filename()
 
     @property
     def hostname_checks_common_name(self) -> bool:
