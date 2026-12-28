@@ -24,10 +24,13 @@ from ._certificate import TLSCertificate as Certificate
 from ._constants import (
     ALERT_DESCRIPTION_ACCESS_DENIED,
     ALERT_DESCRIPTION_BAD_CERTIFICATE,
+    ALERT_DESCRIPTION_BAD_CERTIFICATE_HASH_VALUE,
+    ALERT_DESCRIPTION_BAD_CERTIFICATE_STATUS_RESPONSE,
     ALERT_DESCRIPTION_BAD_RECORD_MAC,
     ALERT_DESCRIPTION_CERTIFICATE_EXPIRED,
     ALERT_DESCRIPTION_CERTIFICATE_REVOKED,
     ALERT_DESCRIPTION_CERTIFICATE_UNKNOWN,
+    ALERT_DESCRIPTION_CERTIFICATE_UNOBTAINABLE,
     ALERT_DESCRIPTION_CLOSE_NOTIFY,
     ALERT_DESCRIPTION_DECODE_ERROR,
     ALERT_DESCRIPTION_DECOMPRESSION_FAILURE,
@@ -41,6 +44,8 @@ from ._constants import (
     ALERT_DESCRIPTION_RECORD_OVERFLOW,
     ALERT_DESCRIPTION_UNEXPECTED_MESSAGE,
     ALERT_DESCRIPTION_UNKNOWN_CA,
+    ALERT_DESCRIPTION_UNKNOWN_PSK_IDENTITY,
+    ALERT_DESCRIPTION_UNRECOGNIZED_NAME,
     ALERT_DESCRIPTION_UNSUPPORTED_CERTIFICATE,
     ALERT_DESCRIPTION_UNSUPPORTED_EXTENSION,
     ALERT_DESCRIPTION_USER_CANCELLED,
@@ -117,6 +122,8 @@ from ._constants import (
     PROTOCOL_TLSv1_2,
     # Purpose
     Purpose,
+    # Error number enum
+    SSLErrorNumber,
     # TLSVersion enum
     TLSVersion,
     # Verify flags
@@ -138,6 +145,8 @@ from ._exceptions import (
 from ._object import TLSObject as SSLObject
 from ._socket import TLSSocket as SSLSocket
 from ._utils import (
+    PEM_FOOTER,
+    PEM_HEADER,
     DER_cert_to_PEM_cert,
     PEM_cert_to_DER_cert,
     RAND_add,
@@ -146,8 +155,10 @@ from ._utils import (
     cert_time_to_seconds,
     create_default_context,
     get_default_verify_paths,
+    get_protocol_name,
     get_server_certificate,
     match_hostname,
+    wrap_socket,
 )
 
 __version__ = "2026.10.3"
@@ -231,6 +242,12 @@ __all__ = [
     "HAS_PHA",
     "Purpose",
     "AlertDescription",
+    "SSLErrorNumber",
+    "ALERT_DESCRIPTION_BAD_CERTIFICATE_HASH_VALUE",
+    "ALERT_DESCRIPTION_BAD_CERTIFICATE_STATUS_RESPONSE",
+    "ALERT_DESCRIPTION_CERTIFICATE_UNOBTAINABLE",
+    "ALERT_DESCRIPTION_UNKNOWN_PSK_IDENTITY",
+    "ALERT_DESCRIPTION_UNRECOGNIZED_NAME",
     "ALERT_DESCRIPTION_ACCESS_DENIED",
     "ALERT_DESCRIPTION_BAD_CERTIFICATE",
     "ALERT_DESCRIPTION_BAD_RECORD_MAC",
@@ -269,4 +286,8 @@ __all__ = [
     "RAND_bytes",
     "RAND_status",
     "RAND_add",
+    "get_protocol_name",
+    "wrap_socket",
+    "PEM_HEADER",
+    "PEM_FOOTER",
 ]

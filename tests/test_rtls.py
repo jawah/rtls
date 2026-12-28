@@ -5199,3 +5199,121 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPublicAPIParity:
+    """Names present in stdlib ``ssl`` must exist here too (#9)."""
+
+    MISSING_BEFORE = [
+        "wrap_socket",
+        "get_protocol_name",
+        "SSLErrorNumber",
+        "ALERT_DESCRIPTION_CERTIFICATE_UNOBTAINABLE",
+        "ALERT_DESCRIPTION_UNRECOGNIZED_NAME",
+        "ALERT_DESCRIPTION_BAD_CERTIFICATE_STATUS_RESPONSE",
+        "ALERT_DESCRIPTION_BAD_CERTIFICATE_HASH_VALUE",
+        "ALERT_DESCRIPTION_UNKNOWN_PSK_IDENTITY",
+        "PEM_HEADER",
+        "PEM_FOOTER",
+    ]
+
+    def test_previously_missing_names_exist(self):
+        for name in self.MISSING_BEFORE:
+            assert hasattr(ssl, name), name
+            assert name in ssl.__all__ or name.startswith("ALERT_DESCRIPTION")
+
+    def test_alert_descriptions_match_stdlib(self):
+        for value in (111, 112, 113, 114, 115):
+            assert int(ssl.AlertDescription(value)) == value
+            member = ssl.AlertDescription(value)
+            assert getattr(ssl, member.name) is member
+
+    def test_alert_description_table_matches_stdlib(self):
+        stdlib_values = {int(member) for member in _stdlib_ssl.AlertDescription}
+        ours = {int(member) for member in ssl.AlertDescription}
+        assert stdlib_values == ours
+
+    def test_ssl_error_number_matches_stdlib(self):
+        assert {
+            name: int(value) for name, value in ssl.SSLErrorNumber.__members__.items()
+        } == {
+            name: int(value)
+            for name, value in _stdlib_ssl.SSLErrorNumber.__members__.items()
+        }
+
+    def test_get_protocol_name(self):
+        assert ssl.get_protocol_name(ssl.PROTOCOL_TLS) == "PROTOCOL_TLS"
+        assert (
+            ssl.get_protocol_name(ssl.PROTOCOL_TLS_CLIENT) == "PROTOCOL_TLS_CLIENT"
+        )
+        assert (
+            ssl.get_protocol_name(ssl.PROTOCOL_TLS_SERVER) == "PROTOCOL_TLS_SERVER"
+        )
+        assert ssl.get_protocol_name(ssl.PROTOCOL_TLSv1_2) == "PROTOCOL_TLSv1_2"
+        assert ssl.get_protocol_name(1234) == "<unknown>"
+
+    def test_pem_header_footer(self):
+        assert ssl.PEM_HEADER == _stdlib_ssl.PEM_HEADER
+        assert ssl.PEM_FOOTER == _stdlib_ssl.PEM_FOOTER
+
+    def test_wrap_socket_server_side_requires_certfile(self):
+        with socket.socket() as sock:
+            with pytest.warns(DeprecationWarning), pytest.raises(
+                ValueError, match="certfile must be specified"
+            ):
+                ssl.wrap_socket(sock, server_side=True)
+
+    def test_wrap_socket_keyfile_requires_certfile(self):
+        with socket.socket() as sock:
+            with pytest.warns(DeprecationWarning), pytest.raises(
+                ValueError, match="certfile must be specified"
+            ):
+                ssl.wrap_socket(sock, keyfile="key.pem")
+
+    def test_wrap_socket_client_handshake(self):
+        cert = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+        with pytest.warns(DeprecationWarning):
+            server_ctx = ssl.wrap_socket(
+                socket.socket(),
+                certfile=cert,
+                server_side=True,
+                do_handshake_on_connect=False,
+            )
+        self_sock = server_ctx
+        assert isinstance(self_sock, TLSSocket)
+
+    def test_wrap_socket_round_trip(self):
+        import threading
+
+        cert = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                with pytest.warns(DeprecationWarning):
+                    server = ssl.wrap_socket(
+                        server_sock, certfile=cert, server_side=True
+                    )
+                try:
+                    server.sendall(server.recv(16))
+                finally:
+                    server.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        with pytest.warns(DeprecationWarning):
+            client = ssl.wrap_socket(
+                client_sock,
+                cert_reqs=ssl.CERT_NONE,
+                ssl_version=ssl.PROTOCOL_TLS_CLIENT,
+            )
+        try:
+            client.sendall(b"ping")
+            assert client.recv(16) == b"ping"
+        finally:
+            client.close()
+        thread.join(5)
+        assert not errors
