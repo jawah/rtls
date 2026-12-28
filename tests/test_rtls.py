@@ -3657,24 +3657,30 @@ class TestCovSocketFlushAndPull(unittest.TestCase):
             ssock.close()
 
     def test_flush_outgoing_blocking_io(self):
-        """Line 267: BlockingIOError during send → retry."""
+        """BlockingIOError during send → SSLWantWriteError, tail kept for retry."""
         from unittest.mock import patch
 
         ssock = _connect_tls()
         try:
             ssock._outgoing.write(b"data")
             call_count = [0]
-            original_send = socket.socket.send
+            sent = []
 
             def mock_send(self_sock, data):
                 call_count[0] += 1
                 if call_count[0] == 1:
                     raise BlockingIOError("would block")
+                sent.append(bytes(data))
                 return len(data)
 
             with patch.object(socket.socket, "send", mock_send):
+                with self.assertRaises(SSLWantWriteError):
+                    ssock._flush_outgoing()
+                self.assertTrue(ssock._pending_out.endswith(b"data"))
+                pending = ssock._pending_out
                 ssock._flush_outgoing()
-            self.assertGreater(call_count[0], 1)  # Retried
+            self.assertEqual(ssock._pending_out, b"")
+            self.assertEqual(b"".join(sent), pending)
         finally:
             ssock.close()
 
@@ -5199,3 +5205,65 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNonBlockingSend:
+    """send() on a non-blocking socket raises SSLWantWriteError (#2)."""
+
+    CERT = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+
+    def _pair(self):
+        import threading
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(self.CERT)
+        client_ctx = _make_ctx()
+        client_sock, server_sock = socket.socketpair()
+        for sock in (client_sock, server_sock):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        drained = threading.Event()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                # Deliberately never read until the test says so.
+                drained.wait(5)
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = client_ctx.wrap_socket(client_sock, server_hostname="localhost")
+        return client, drained, errors
+
+    def test_send_raises_want_write_instead_of_spinning(self):
+        import time
+
+        client, drained, errors = self._pair()
+        try:
+            client.setblocking(False)
+            started = time.monotonic()
+            with pytest.raises(SSLWantWriteError):
+                for _ in range(50):
+                    client.send(b"A" * 65536)
+            assert time.monotonic() - started < 5
+        finally:
+            drained.set()
+            client.close()
+        assert not errors
+
+    def test_pending_ciphertext_is_flushed_before_new_data(self):
+        client, drained, errors = self._pair()
+        try:
+            client.setblocking(False)
+            with pytest.raises(SSLWantWriteError):
+                for _ in range(50):
+                    client.send(b"A" * 65536)
+            assert client._pending_out
+        finally:
+            drained.set()
+            client.close()
+        assert not errors
