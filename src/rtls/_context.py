@@ -408,7 +408,21 @@ class TLSContext(_stdlib_ssl.SSLContext):
 
     @sni_callback.setter
     def sni_callback(self, callback: Callable | None) -> None:
-        self._sni_callback = callback
+        if callback is not None:
+            raise NotImplementedError(
+                "sni_callback is not supported by rtls yet: a server context "
+                "cannot select its certificate per hostname"
+            )
+        self._sni_callback = None
+
+    def set_servername_callback(self, callback: Callable | None) -> None:
+        """Deprecated alias of ``sni_callback``, unsupported for the same reason.
+
+        Defined here so it cannot fall through to ``ssl.SSLContext``'s C
+        method, which writes the callback into an OpenSSL context nothing in
+        this module ever consults.
+        """
+        self.sni_callback = callback
 
     def cert_store_stats(self) -> dict[str, int]:
         """Return cert store statistics."""

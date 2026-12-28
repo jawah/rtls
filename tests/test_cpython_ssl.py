@@ -890,7 +890,9 @@ class ContextTests(unittest.TestCase):
             pass
 
         ctx.sni_callback = None
-        ctx.sni_callback = dummycallback
+        # rtls raises instead of accepting a callback it can never dispatch.
+        with self.assertRaises(NotImplementedError):
+            ctx.sni_callback = dummycallback
 
     def test_cert_store_stats(self):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
