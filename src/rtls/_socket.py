@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from ._bio import MemoryBIO
 from ._certificate import TLSCertificate
-from ._constants import _HAS_ECH, SSL_ERROR_WANT_READ
+from ._constants import _HAS_ECH, CHANNEL_BINDING_TYPES, SSL_ERROR_WANT_READ
 from ._exceptions import (
     SSLEOFError,
     SSLError,
@@ -351,7 +351,15 @@ class TLSSocket(_stdlib_ssl.SSLSocket):
         return self._sslobj_internal.pending()
 
     def get_channel_binding(self, cb_type: str = "tls-unique") -> bytes | None:
-        return None
+        """Return channel binding data.
+
+        No binding type is supported (see ``CHANNEL_BINDING_TYPES``), so this
+        raises ``ValueError`` for every type, as stdlib does for a type it
+        does not support, instead of silently returning ``None``.
+        """
+        if cb_type not in CHANNEL_BINDING_TYPES:
+            raise ValueError(f"undefined channel binding {cb_type}")
+        return None  # pragma: no cover - no binding type is supported
 
     def unwrap(self) -> socket.socket:
         """Shut down the TLS layer and return the underlying socket.

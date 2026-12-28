@@ -3095,10 +3095,10 @@ class TestCovObject(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_get_channel_binding(self):
-        """Line 309: get_channel_binding returns None."""
+        """No binding type is supported, so every type raises ValueError."""
         obj = self._make_obj()
-        result = obj.get_channel_binding()
-        self.assertIsNone(result)
+        with self.assertRaises(ValueError):
+            obj.get_channel_binding()
 
     def test_getpeername(self):
         """Line 313: getpeername returns None (no socket)."""
@@ -3343,11 +3343,11 @@ class TestCovSocket(unittest.TestCase):
             tls_sock.close()
 
     def test_get_channel_binding(self):
-        """Line 335: get_channel_binding returns None."""
+        """No binding type is supported, so every type raises ValueError."""
         tls_sock = self._make_unconnected_socket()
         try:
-            result = tls_sock.get_channel_binding()
-            self.assertIsNone(result)
+            with self.assertRaises(ValueError):
+                tls_sock.get_channel_binding()
         finally:
             tls_sock.close()
 
@@ -5199,3 +5199,56 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestChannelBinding:
+    """rtls must not advertise a channel binding it cannot produce (#8)."""
+
+    CERT = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+
+    def _tls_socket(self):
+        import threading
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(self.CERT)
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.recv(16)
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = _make_ctx().wrap_socket(client_sock, server_hostname="localhost")
+        return client, thread, errors
+
+    def test_no_binding_type_is_advertised(self):
+        assert ssl.CHANNEL_BINDING_TYPES == []
+
+    def test_get_channel_binding_raises_for_tls_unique(self):
+        client, thread, errors = self._tls_socket()
+        try:
+            with pytest.raises(ValueError, match="undefined channel binding"):
+                client.get_channel_binding("tls-unique")
+            with pytest.raises(ValueError, match="undefined channel binding"):
+                client.get_channel_binding("bogus")
+        finally:
+            client.close()
+        thread.join(5)
+        assert not errors
+
+    def test_binding_is_checked_before_the_handshake_too(self):
+        # stdlib raises ValueError for an unsupported type regardless of state.
+        client, thread, errors = self._tls_socket()
+        try:
+            with pytest.raises(ValueError):
+                client.get_channel_binding("tls_unique")
+        finally:
+            client.close()
+        thread.join(5)
+        assert not errors

@@ -219,7 +219,10 @@ ALERT_DESCRIPTION_UNSUPPORTED_EXTENSION = (
     AlertDescription.ALERT_DESCRIPTION_UNSUPPORTED_EXTENSION
 )
 
-CHANNEL_BINDING_TYPES = ["tls-unique"]
+# rustls does not expose the finished handshake messages, so tls-unique
+# channel binding cannot be produced. Advertising it made callers believe
+# binding was available and silently downgrade to an unbound mechanism.
+CHANNEL_BINDING_TYPES: list[str] = []
 
 try:
     from . import _rustls
