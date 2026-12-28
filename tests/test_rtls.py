@@ -2951,11 +2951,12 @@ class TestCovContext(unittest.TestCase):
         self.assertIsNone(ctx.sni_callback)
 
     def test_sni_callback_setter(self):
-        """sni_callback setter."""
+        """Setting a callback raises: the server side cannot dispatch it."""
         ctx = _make_ctx()
         cb = lambda *args: None
-        ctx.sni_callback = cb
-        self.assertIs(ctx.sni_callback, cb)
+        with self.assertRaises(NotImplementedError):
+            ctx.sni_callback = cb
+        self.assertIsNone(ctx.sni_callback)
 
     def test_get_ca_certs_binary_form(self):
         """Line 421: get_ca_certs(binary_form=True)."""
@@ -5199,3 +5200,52 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSNICallback:
+    """sni_callback must refuse to be set instead of being silently ignored (#3)."""
+
+    CERT = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+
+    def test_setting_a_callback_raises(self):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        with pytest.raises(NotImplementedError, match="sni_callback"):
+            ctx.sni_callback = lambda *args: None
+        assert ctx.sni_callback is None
+
+    def test_clearing_is_allowed(self):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.sni_callback = None
+        assert ctx.sni_callback is None
+
+    def test_set_servername_callback_raises_and_stores_nothing(self):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        with pytest.raises(NotImplementedError, match="sni_callback"):
+            ctx.set_servername_callback(lambda *args: None)
+        assert ctx.sni_callback is None
+
+    def test_server_still_serves_its_default_certificate(self):
+        import threading
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(self.CERT)
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.sendall(b"ok")
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = _make_ctx().wrap_socket(client_sock, server_hostname="localhost")
+        try:
+            assert client.recv(2) == b"ok"
+        finally:
+            client.close()
+        thread.join(5)
+        assert not errors
