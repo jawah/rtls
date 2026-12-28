@@ -7,6 +7,7 @@ from ._certificate import TLSCertificate
 from ._constants import (
     _HAS_ECH,
     CERT_NONE,
+    CHANNEL_BINDING_TYPES,
     SSL_ERROR_WANT_READ,
 )
 from ._exceptions import (
@@ -386,8 +387,15 @@ class TLSObject:
         return self._conn.pending()
 
     def get_channel_binding(self, cb_type: str = "tls-unique") -> bytes | None:
-        """Return channel binding data. Not yet implemented."""
-        return None
+        """Return channel binding data.
+
+        No binding type is supported (see ``CHANNEL_BINDING_TYPES``), so this
+        raises ``ValueError`` for every type, as stdlib does for a type it
+        does not support.
+        """
+        if cb_type not in CHANNEL_BINDING_TYPES:
+            raise ValueError(f"undefined channel binding {cb_type}")
+        return None  # pragma: no cover - no binding type is supported
 
     def getpeername(self) -> tuple | None:
         """SSLObject doesn't have a socket, so no peername."""
