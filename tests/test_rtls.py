@@ -5199,3 +5199,114 @@ class TestTLSStreamSocket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestArgumentValidation:
+    """Arguments stdlib ``ssl`` rejects must be rejected here too (#10)."""
+
+    CERT = os.path.join(os.path.dirname(__file__), "certdata", "keycert.pem")
+
+    def test_load_verify_locations_requires_an_argument(self):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        with pytest.raises(
+            TypeError, match="cafile, capath and cadata cannot be all omitted"
+        ):
+            ctx.load_verify_locations()
+
+    def test_wrap_socket_rejects_datagram_socket(self):
+        ctx = _make_ctx()
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            with pytest.raises(
+                NotImplementedError, match="only stream sockets are supported"
+            ):
+                ctx.wrap_socket(udp, do_handshake_on_connect=False)
+        finally:
+            udp.close()
+
+    def test_wrap_socket_rejects_server_hostname_in_server_mode(self):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(self.CERT)
+        sock = socket.socket()
+        try:
+            with pytest.raises(
+                ValueError,
+                match="server_hostname can only be specified in client mode",
+            ):
+                ctx.wrap_socket(
+                    sock,
+                    server_side=True,
+                    server_hostname="example.com",
+                    do_handshake_on_connect=False,
+                )
+        finally:
+            sock.close()
+
+    def _tls_pair(self):
+        import threading
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(self.CERT)
+        client_ctx = _make_ctx()
+        client_sock, server_sock = socket.socketpair()
+        errors = []
+
+        def serve():
+            try:
+                peer = server_ctx.wrap_socket(server_sock, server_side=True)
+                peer.recv(16)
+                peer.close()
+            except BaseException as error:  # pragma: no cover - diagnostics only
+                errors.append(error)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = client_ctx.wrap_socket(client_sock, server_hostname="localhost")
+        return client, errors
+
+    @pytest.mark.parametrize(
+        "method, args",
+        [
+            ("send", (b"x", 1)),
+            ("sendall", (b"x", 1)),
+            ("recv", (1024, 1)),
+            ("recv_into", (bytearray(16), 16, 1)),
+        ],
+    )
+    def test_non_zero_flags_are_rejected(self, method, args):
+        client, errors = self._tls_pair()
+        try:
+            with pytest.raises(ValueError, match="non-zero flags not allowed"):
+                getattr(client, method)(*args)
+        finally:
+            client.close()
+        assert not errors
+
+    def test_zero_flags_still_work(self):
+        client, errors = self._tls_pair()
+        try:
+            assert client.send(b"x", 0) == 1
+        finally:
+            client.close()
+        assert not errors
+
+    def test_create_default_context_rejects_non_asn1_purpose(self):
+        with pytest.raises(TypeError):
+            ssl.create_default_context(purpose="nonsense")
+
+    def test_create_default_context_rejects_unknown_oid(self):
+        class _Unknown:
+            oid = "1.2.3.4"
+
+        with pytest.raises(ValueError):
+            ssl.create_default_context(purpose=_Unknown())
+
+    def test_create_default_context_none_means_server_auth(self):
+        ctx = ssl.create_default_context(purpose=None)
+        assert ctx.protocol == ssl.PROTOCOL_TLS_CLIENT
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        assert ctx.check_hostname
+
+    def test_create_default_context_client_auth_is_server_side(self):
+        ctx = ssl.create_default_context(purpose=ssl.Purpose.CLIENT_AUTH)
+        assert ctx.protocol == ssl.PROTOCOL_TLS_SERVER

@@ -31,16 +31,28 @@ def create_default_context(
     # Import here to avoid circular
     from ._context import TLSContext
 
-    if hasattr(purpose, "oid") and purpose.oid == "1.3.6.1.5.5.7.3.1":
+    if purpose is None:
+        purpose = Purpose.SERVER_AUTH
+
+    # stdlib raises TypeError for anything that is not an ASN1 object and
+    # ValueError for an OID it does not know. Silently building a *server*
+    # context out of a typo is the worst possible outcome here.
+    oid = getattr(purpose, "oid", None)
+    if oid is None:
+        raise TypeError(purpose)
+
+    if oid == Purpose.SERVER_AUTH.oid:
         # SERVER_AUTH: we are a client authenticating a server
         context = TLSContext(PROTOCOL_TLS_CLIENT)
         context.verify_mode = CERT_REQUIRED
         context.check_hostname = True
-    else:
+    elif oid == Purpose.CLIENT_AUTH.oid:
         # CLIENT_AUTH: we are a server authenticating a client
         from ._constants import PROTOCOL_TLS_SERVER
 
         context = TLSContext(PROTOCOL_TLS_SERVER)
+    else:
+        raise ValueError(purpose)
 
     if cafile or capath or cadata:
         context.load_verify_locations(cafile, capath, cadata)
