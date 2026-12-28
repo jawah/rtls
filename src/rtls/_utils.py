@@ -7,9 +7,16 @@ import socket
 from typing import Any
 
 from ._constants import (
+    CERT_NONE,
     CERT_REQUIRED,
+    PROTOCOL_TLS,
     PROTOCOL_TLS_CLIENT,
+    PROTOCOL_TLS_SERVER,
     DefaultVerifyPaths,
+    PROTOCOL_SSLv23,
+    PROTOCOL_TLSv1,
+    PROTOCOL_TLSv1_1,
+    PROTOCOL_TLSv1_2,
     Purpose,
     _get_default_verify_paths,
 )
@@ -225,3 +232,76 @@ def RAND_status() -> bool:
 def RAND_add(data: bytes, entropy: float) -> None:
     """No-op — rustls handles its own entropy."""
     pass
+
+
+_PROTOCOL_NAMES = {
+    # PROTOCOL_SSLv23 is an alias of PROTOCOL_TLS, so it has to be listed
+    # first: the later entry wins, and stdlib reports "PROTOCOL_TLS" for 2.
+    PROTOCOL_SSLv23: "PROTOCOL_SSLv23",
+    PROTOCOL_TLS: "PROTOCOL_TLS",
+    PROTOCOL_TLS_CLIENT: "PROTOCOL_TLS_CLIENT",
+    PROTOCOL_TLS_SERVER: "PROTOCOL_TLS_SERVER",
+    PROTOCOL_TLSv1: "PROTOCOL_TLSv1",
+    PROTOCOL_TLSv1_1: "PROTOCOL_TLSv1_1",
+    PROTOCOL_TLSv1_2: "PROTOCOL_TLSv1_2",
+}
+
+
+def get_protocol_name(protocol: int) -> str:
+    """Return the name of a ``PROTOCOL_*`` constant, or ``'<unknown>'``."""
+    return _PROTOCOL_NAMES.get(protocol, "<unknown>")
+
+
+def wrap_socket(
+    sock: socket.socket,
+    keyfile: str | None = None,
+    certfile: str | None = None,
+    server_side: bool = False,
+    cert_reqs: int = CERT_NONE,
+    ssl_version: int = PROTOCOL_TLS,
+    ca_certs: str | None = None,
+    do_handshake_on_connect: bool = True,
+    suppress_ragged_eofs: bool = True,
+    ciphers: str | None = None,
+):
+    """Deprecated: build a context and wrap ``sock`` with it.
+
+    Kept for code written against ``ssl.wrap_socket()`` before 3.7. Same
+    argument handling and deprecation warning as the stdlib function, which
+    was removed in Python 3.12.
+    """
+    import warnings
+
+    from ._context import TLSContext
+
+    warnings.warn(
+        "ssl.wrap_socket() is deprecated, use SSLContext.wrap_socket()",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+
+    if server_side and not certfile:
+        raise ValueError("certfile must be specified")
+    if keyfile and not certfile:
+        raise ValueError("certfile must be specified")
+
+    # PROTOCOL_TLS means "negotiate either role" to OpenSSL. rtls has no such
+    # mode: a context is built for one role, so pick it from server_side.
+    if ssl_version == PROTOCOL_TLS:
+        ssl_version = PROTOCOL_TLS_SERVER if server_side else PROTOCOL_TLS_CLIENT
+
+    context = TLSContext(ssl_version)
+    context.verify_mode = cert_reqs
+    if ca_certs:
+        context.load_verify_locations(ca_certs)
+    if certfile:
+        context.load_cert_chain(certfile, keyfile)
+    if ciphers:
+        context.set_ciphers(ciphers)
+
+    return context.wrap_socket(
+        sock=sock,
+        server_side=server_side,
+        do_handshake_on_connect=do_handshake_on_connect,
+        suppress_ragged_eofs=suppress_ragged_eofs,
+    )
